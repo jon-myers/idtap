@@ -2382,7 +2382,7 @@ export default defineComponent({
           playImg.classList.add('playing');
           this.startPlayCursorAnimation();
           const s = this.$refs.synths as InstanceType<typeof Synths>;
-          s.playAllTrajs();
+          s.playAllTrajs(this.startingDelta);
         } else {
           this.pause();
           const playImg = this.$refs.playImg as HTMLImageElement;

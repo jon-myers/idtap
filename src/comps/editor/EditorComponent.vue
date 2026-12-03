@@ -1549,7 +1549,7 @@ export default defineComponent({
           ap.play();
           const s = ap.$refs.synths as InstanceType<typeof Synths>;
           s.cancelAllTrajs();
-          s.playAllTrajs();
+          s.playAllTrajs(time);
         }
       }
     },

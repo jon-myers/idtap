@@ -102,6 +102,7 @@ export default defineComponent({
     const synths: SynthType[] = [];
     const lagTime = 0.025;
     // the voice's output level in the mix (its rows carry the trajectories' loudness)
+    let playFrom = 0;           // the playhead the current playback was started from (playAllTrajs)
     const KLATT_LEVEL = 0.12;   // the old klatt-syn chain's level (equal rms on two real pieces)
     const firstEnvelopes: Float32Array[] = [];
     const firstLPEnvelopes: Float32Array[] = [];
@@ -629,8 +630,8 @@ export default defineComponent({
         m.allPulses
           .filter(p => p.lowestLayer === 0)
           .forEach(pulse => {
-            if (pulse.realTime >= props.curPlayTime) {
-              const when = realNow + pulse.realTime - props.curPlayTime;
+            if (pulse.realTime >= playFrom) {
+              const when = realNow + pulse.realTime - playFrom;
               const indexInCycle = matrasPerCycle > 0 ? matraIdx % matrasPerCycle : 0;
               if (vibhagIndices.has(indexInCycle)) {
                 // Lower, fuller click for vibhag
@@ -650,8 +651,10 @@ export default defineComponent({
     };
 
 
-    // play Trajectories
-    const playAllTrajs = () => {
+    // play Trajectories, from the playhead `from`. The caller passes it: `props.curPlayTime` is refreshed
+    // only when the parent re-renders, so straight after a seek during playback it is still the old place.
+    const playAllTrajs = (from?: number) => {
+      playFrom = from ?? props.curPlayTime;
       props.instTracks.forEach((track, idx) => {
         if (track.inst === Instrument.Sitar) {
           playSitarTrajs(synths[idx] as SitarSynthType);
@@ -795,12 +798,12 @@ export default defineComponent({
       // Main string trajectories
       const mainTrajs = props.piece.allTrajectories(synth.idx, 0);
       const mainStarts = getStarts(mainTrajs.map(t => t.durTot));
-      const mainStartIdx = mainStarts.findIndex(s => s >= props.curPlayTime);
+      const mainStartIdx = mainStarts.findIndex(s => s >= playFrom);
       const remainingMainTrajs = mainTrajs.slice(mainStartIdx);
       remainingMainTrajs.forEach((traj, tIdx) => {
         const i = tIdx + mainStartIdx;
         if (traj.id !== 12) {
-          const startTime = realNow + mainStarts[i] - props.curPlayTime;
+          const startTime = realNow + mainStarts[i] - playFrom;
           playSitarArticulations(traj, startTime, synth.sitarNode);
           playSitarFreqContour(traj, startTime, synth, i === 0);
         }
@@ -817,12 +820,12 @@ export default defineComponent({
         
         // Play jor trajectories
         const jorStarts = getStarts(jorTrajs.map(t => t.durTot));
-        const jorStartIdx = jorStarts.findIndex(s => s >= props.curPlayTime);
+        const jorStartIdx = jorStarts.findIndex(s => s >= playFrom);
         const remainingJorTrajs = jorTrajs.slice(jorStartIdx);
         remainingJorTrajs.forEach((traj, tIdx) => {
           const i = tIdx + jorStartIdx;
           if (traj.id !== 12) {
-            const startTime = realNow + jorStarts[i] - props.curPlayTime;
+            const startTime = realNow + jorStarts[i] - playFrom;
             playSitarArticulations(traj, startTime, synth.jorNode);
             playSitarJorFreqContour(traj, startTime, synth, i === 0);
           }
@@ -832,7 +835,7 @@ export default defineComponent({
       
       props.piece.phraseGrid[synth.idx].forEach((phrase: Phrase, pIdx: number) => {
         Object.keys(phrase.chikaris).forEach((key) => {
-          const time = realNow + phrase.startTime! + Number(key) - props.curPlayTime;
+          const time = realNow + phrase.startTime! + Number(key) - playFrom;
           if (time >= realNow) {
             // Default to all 4 strings - can be customized based on chikari data
             const strum = createChikariStrum([true, true, true, true], time);
@@ -922,12 +925,12 @@ export default defineComponent({
       // Main string trajectories
       const mainTrajs = props.piece.allTrajectories(synth.idx, 0);
       const mainStarts = getStarts(mainTrajs.map(t => t.durTot));
-      const mainStartIdx = mainStarts.findIndex(s => s >= props.curPlayTime);
+      const mainStartIdx = mainStarts.findIndex(s => s >= playFrom);
       const remainingMainTrajs = mainTrajs.slice(mainStartIdx);
       remainingMainTrajs.forEach((traj, tIdx) => {
         const i = tIdx + mainStartIdx;
         if (traj.id !== 12) {
-          const st = realNow + mainStarts[i] - props.curPlayTime;
+          const st = realNow + mainStarts[i] - playFrom;
           const lastTraj = remainingMainTrajs[tIdx - 1];
           const fromSil = tIdx === 0 || !lastTraj || lastTraj.id === 12;
           const last = tIdx === remainingMainTrajs.length - 1;
@@ -947,12 +950,12 @@ export default defineComponent({
         
         // Play second string trajectories
         const secondStarts = getStarts(secondTrajs.map(t => t.durTot));
-        const secondStartIdx = secondStarts.findIndex(s => s >= props.curPlayTime);
+        const secondStartIdx = secondStarts.findIndex(s => s >= playFrom);
         const remainingSecondTrajs = secondTrajs.slice(secondStartIdx);
         remainingSecondTrajs.forEach((traj, tIdx) => {
           const i = tIdx + secondStartIdx;
           if (traj.id !== 12) {
-            const st = realNow + secondStarts[i] - props.curPlayTime;
+            const st = realNow + secondStarts[i] - playFrom;
             const lastTraj = remainingSecondTrajs[tIdx - 1];
             const fromSil = tIdx === 0 || !lastTraj || lastTraj.id === 12;
             const last = tIdx === remainingSecondTrajs.length - 1;
@@ -966,7 +969,7 @@ export default defineComponent({
       const realNow = now();
       synth.intGain.gain.setValueAtTime(0, realNow);
       synth.intGain.gain.linearRampToValueAtTime(1, realNow + lagTime);
-      const from = props.curPlayTime;
+      const from = playFrom;
       const ratio = 2 ** (props.transposition / 1200);
       // rows of an edited piece arrive a little after realNow: the node then starts where the playhead is
       sendKlattRows(synth).then(key => {
@@ -1217,6 +1220,15 @@ export default defineComponent({
     };
 
     // watchers
+    // The voice follows a transposition change while it plays (the other synths take it at the next start).
+    watch(() => props.transposition, cents => {
+      const ratio = 2 ** (cents / 1200);
+      props.instTracks.forEach((track, idx) => {
+        if ([Instrument.Vocal_M, Instrument.Vocal_F].includes(track.inst) && synths[idx]) {
+          (synths[idx] as KlattSynthType).node.port.postMessage({ type: 'rate', ratio });
+        }
+      });
+    });
     watch(
       () => props.instTracks.map(t => t.sounding), 
       (newVal, oldVal) => {
