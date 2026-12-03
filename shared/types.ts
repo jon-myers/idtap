@@ -1010,55 +1010,8 @@ interface CaptureNodeType extends AudioWorkletNode {
   parameters: Map<string, AudioParam>;
 }
 
-interface KlattNodeType extends AudioWorkletNode {
-  extGain?: AudioParam;
-  f0?: AudioParam;
-  f1?: AudioParam;
-  f2?: AudioParam;
-  f3?: AudioParam;
-  f4?: AudioParam;
-  f5?: AudioParam;
-  f6?: AudioParam;
-  b1?: AudioParam;
-  b2?: AudioParam;
-  b3?: AudioParam;
-  b4?: AudioParam;
-  b5?: AudioParam;
-  b6?: AudioParam;
-  db1?: AudioParam;
-  db2?: AudioParam;
-  db3?: AudioParam;
-  db4?: AudioParam;
-  db5?: AudioParam;
-  db6?: AudioParam;
-  flutterLevel?: AudioParam;
-  openPhaseRatio?: AudioParam;
-  breathinessDb?: AudioParam;
-  tiltDb?: AudioParam;
-  gainDb?: AudioParam;
-  agcRmsLevel?: AudioParam;
-  cascadeEnabled?: AudioParam;
-  cascadeVoicingDb?: AudioParam;
-  cascadeAspirationDb?: AudioParam;
-  cascadeAspirationMod?: AudioParam;
-  nasalFormantFreq?: AudioParam;
-  nasalFormantFreqToggle?: AudioParam;
-  nasalFormantBw?: AudioParam;
-  nasalFormantBwToggle?: AudioParam;
-  nasalAntiformantFreq?: AudioParam;
-  nasalAntiformantFreqToggle?: AudioParam;
-  nasalAntiformantBw?: AudioParam;
-  nasalAntiformantBwToggle?: AudioParam;
-  parallelEnabled?: AudioParam;
-  parallelVoicingDb?: AudioParam;
-  parallelAspirationDb?: AudioParam;
-  parallelAspirationMod?: AudioParam;
-  fricationDb?: AudioParam;
-  fricationMod?: AudioParam;
-  parallelBypassDb?: AudioParam;
-  nasalFormantDb?: AudioParam;
-  parameters: Map<string, AudioParam>;
-}
+/** IDTAP's Klatt voice worklet (src/audioWorklets/klattVoice.worklet.js): driven by port messages. */
+interface KlattNodeType extends AudioWorkletNode {}
 
 
 type ParamName = (
@@ -1161,6 +1114,7 @@ type KlattSynthType = {
   klattLoopSourceNode: LoopSourceNode,
   klattLoopGainNode: GainNode,
   sonifyNode: GainNode,
+  rowsKey: string | undefined,   // the track whose rows the node holds
 }
 
 type BurstOption = {

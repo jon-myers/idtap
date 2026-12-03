@@ -11,7 +11,9 @@ import cURL from '@/audioWorklets/chikaris2.worklet.js?url';
 import c4URL from '@/audioWorklets/chikaris4.worklet.js?url';
 import ssURL from '@/audioWorklets/sarangi.worklet.js?url';
 import caURL from '@/audioWorklets/captureAudio.worklet.js?url';
-import klattURL from '@/audioWorklets/klattSynth2.worklet.js?url';
+import klattVoiceURL from '@/audioWorklets/klattVoice.worklet.js?url';
+import { klattWasm, rowsFor } from '@/ts/klatt/voice';
+import { vocalTrackSpec } from '@/ts/klatt/vocalTrack';
 import { 
   Piece, 
   Trajectory, 
@@ -99,25 +101,10 @@ export default defineComponent({
     
     const synths: SynthType[] = [];
     const lagTime = 0.025;
+    // the voice's output level in the mix (its rows carry the trajectories' loudness)
+    const KLATT_LEVEL = 0.12;   // the old klatt-syn chain's level (equal rms on two real pieces)
     const firstEnvelopes: Float32Array[] = [];
     const firstLPEnvelopes: Float32Array[] = [];
-    const vowelParams = [ // f1, f2, f3, b1, b2, b3
-      [[310, 2020, 2960, 45, 200, 400], [290, 2070, 2960, 60, 200, 400]],
-      [[400, 1800, 2570, 50, 100, 140], [470, 1600, 2600, 50, 100, 140]],
-      [[480, 1720, 2520, 70, 100, 200], [330, 2020, 2600, 55, 100, 200]],
-      [[530, 1680, 2500, 60, 90, 200], [620, 1530, 2530, 60, 90, 200]],
-      [[620, 1660, 2430, 70, 150, 320], [650, 1490, 2470, 70, 100, 320]],
-      [[700, 1220, 2600, 130, 70, 160], [700, 1220, 2600, 130, 70, 160]],
-      [[600, 990, 2570, 90, 100, 80], [630, 1040, 2600, 90, 100, 80]],
-      [[620, 1220, 2550, 80, 50, 140], [620, 1220, 2550, 80, 50, 140]],
-      [[540, 1100, 2300, 80, 70, 70], [450, 900, 2300, 80, 70, 70]],
-      [[450, 1100, 2350, 80, 100, 80], [500, 1180, 2390, 80, 100, 80]],
-      [[350, 1250, 2200, 65, 110, 140], [320, 900, 2200, 65, 110, 140]],
-      [[470, 1270, 1540, 100, 60, 110], [420, 1310, 1540, 100, 60, 110]],
-      [[660, 1200, 2550, 100, 70, 200], [400, 1880, 2500, 70, 100, 200]],
-      [[640, 1230, 2550, 80, 70, 140], [420, 940, 2350, 80, 70, 80]],
-      [[550, 960, 2400, 80, 50, 130], [360, 1820, 2450, 60, 50, 160]]
-    ];
     const endRecTime = ref(0);
     // bursts
     const sendBurst = (option: BurstOption) => {
@@ -472,16 +459,22 @@ export default defineComponent({
       }
     };
 
+    // The vocal voice: IDTAP's Klatt voice (HAI-Res/idtap-klatt) from wasm in an AudioWorklet. Its rows are
+    // computed from the piece on play (src/ts/klatt), so a vocal track sings its vowels, consonants and
+    // syllable tier the way the Python client and the Swift app do.
     const spawnKlatt = async (
       control: KlattSynthControl
     ): Promise<KlattSynthType> => {
       try {
-        // load module
-        await props.ac.audioWorklet.addModule(klattURL);
-
-        // initialize nodes
-        const kn = new AudioWorkletNode(props.ac, 'klatt-synth') as 
-          KlattNodeType;
+        const [wasm] = await Promise.all([
+          klattWasm(),
+          props.ac.audioWorklet.addModule(klattVoiceURL),
+        ]);
+        const kn = new AudioWorkletNode(props.ac, 'idtap-klatt-voice', {
+          numberOfInputs: 0,
+          outputChannelCount: [1],
+          processorOptions: { wasm },
+        }) as KlattNodeType;
         const envGain = props.ac.createGain();
         const intGain = props.ac.createGain();
         const extGain = props.ac.createGain();
@@ -490,68 +483,16 @@ export default defineComponent({
         const klattLoopSourceNode = props.ac.createBufferSource();
         const klattLoopGainNode = props.ac.createGain();
         const sonifyNode = props.ac.createGain();
-        
-          // map parameters
-        const params = kn.parameters;
-        kn.f0 = params.get('f0');
-        kn.f1 = params.get('f1');
-        kn.f2 = params.get('f2');
-        kn.f3 = params.get('f3');
-        kn.f4 = params.get('f4');
-        kn.f5 = params.get('f5');
-        kn.f6 = params.get('f6');
-        kn.b1 = params.get('b1');
-        kn.b2 = params.get('b2');
-        kn.b3 = params.get('b3');
-        kn.b4 = params.get('b4');
-        kn.b5 = params.get('b5');
-        kn.b6 = params.get('b6');
-        kn.db1 = params.get('db1');
-        kn.db2 = params.get('db2');
-        kn.db3 = params.get('db3');
-        kn.db4 = params.get('db4');
-        kn.db5 = params.get('db5');
-        kn.db6 = params.get('db6');
-        kn.flutterLevel = params.get('flutterLevel');
-        kn.openPhaseRatio = params.get('openPhaseRatio');
-        kn.breathinessDb = params.get('breathinessDb');
-        kn.tiltDb = params.get('tiltDb');
-        kn.gainDb = params.get('gainDb');
-        kn.agcRmsLevel = params.get('agcRmsLevel');
-        kn.cascadeEnabled = params.get('cascadeEnabled');
-        kn.cascadeVoicingDb = params.get('cascadeVoicingDb');
-        kn.cascadeAspirationDb = params.get('cascadeAspirationDb');
-        kn.cascadeAspirationMod = params.get('cascadeAspirationMod');
-        kn.nasalFormantFreq = params.get('nasalFormantFreq');
-        kn.nasalFormantFreqToggle = params.get('nasalFormantFreqToggle');
-        kn.nasalFormantBw = params.get('nasalFormantBw');
-        kn.nasalFormantBwToggle = params.get('nasalFormantBwToggle');
-        kn.nasalAntiformantFreq = params.get('nasalAntiformantFreq');
-        kn.nasalAntiformantFreqToggle = params.get('nasalAntiformantFreqToggle')
-        kn.nasalAntiformantBw = params.get('nasalAntiformantBw');
-        kn.nasalAntiformantBwToggle = params.get('nasalAntiformantBwToggle');
-        kn.parallelEnabled = params.get('parallelEnabled');
-        kn.parallelVoicingDb = params.get('parallelVoicingDb');
-        kn.parallelAspirationDb = params.get('parallelAspirationDb');
-        kn.parallelAspirationMod = params.get('parallelAspirationMod');
-        kn.fricationDb = params.get('fricationDb');
-        kn.fricationMod = params.get('fricationMod');
-        kn.parallelBypassDb = params.get('parallelBypassDb');
-        kn.nasalFormantDb = params.get('nasalFormantDb');
-        kn.extGain = params.get('extGain');
         capture.bufferSize = capture.parameters.get('BufferSize');
         capture.active = capture.parameters.get('Active');
         capture.cancel = capture.parameters.get('Cancel');
-        
-        // set parameters
-        kn.extGain!.value = 0.125;
-        envGain.gain.value = 0;
+
+        envGain.gain.value = KLATT_LEVEL;
         intGain.gain.value = 0;
         extGain.gain.value = control.params.extGain!;
         klattLoopGainNode.gain.value = 0;
         klattLoopSourceNode.loop = true;
 
-        // connect nodes
         kn
           .connect(envGain)
           .connect(intGain)
@@ -562,7 +503,7 @@ export default defineComponent({
           .connect(klattLoopGainNode)
           .connect(extGain);
 
-        return {
+        const synth: KlattSynthType = {
           node: kn,
           envGain,
           intGain,
@@ -571,12 +512,27 @@ export default defineComponent({
           capture,
           klattLoopSourceNode,
           klattLoopGainNode,
-          sonifyNode
-        }
+          sonifyNode,
+          rowsKey: undefined,
+        };
+        // compute the rows now so the first play starts at once
+        sendKlattRows(synth).catch(e => console.error('Klatt voice rows', e));
+        return synth;
       } catch (e) {
         console.error('Error adding Klatt module');
         throw e
       }
+    };
+    const klattTrack = (synth: KlattSynthType) =>
+      vocalTrackSpec(props.piece, synth.idx, { uniformVowel: props.uniformVowel });
+    // hand the node the rows of the piece as it is now (unless it has them); resolves to their key
+    const sendKlattRows = async (synth: KlattSynthType) => {
+      const r = await rowsFor(klattTrack(synth));
+      if (synth.rowsKey !== r.key) {
+        synth.node.port.postMessage({ type: 'rows', key: r.key, rows: r.rows, frames: r.frames, seed: r.seed });
+        synth.rowsKey = r.key;
+      }
+      return r.key;
     };
 
     // initialize Capture
@@ -1006,77 +962,16 @@ export default defineComponent({
         });
       }
     };
-    const playKlattTraj = (
-      traj: Trajectory, 
-      startTime: number,
-      synth: KlattSynthType,
-      fromSil = false,
-      toSil = false,
-    ) => {
-      const valueDur = 0.02;
-      const endTime = startTime + traj.durTot;
-      const valueCt = Math.round(traj.durTot / valueDur);
-      const freq = synth.node.f0!;
-      const verySmall = 0.000000000001;
-      const shwahTime = 0.3;
-      const env = new Float32Array(valueCt);
-      const transp = 2 ** (props.transposition / 1200);
-      const max = 0.125;
-      const gainEnv = traj.automation!.generateValueCurve(valueDur, traj.durTot, max);
-      for (let i = 0; i < valueCt; i++) {
-        env[i] = transp * traj.compute(i / (valueCt - 1));
-      }
-      const duration = endTime - startTime - verySmall;
-      if (duration < 0) {
-        throw new Error('Negative duration');
-      }
-      freq.setValueCurveAtTime(env, startTime, duration);
-      synth.node.extGain!.setValueCurveAtTime(gainEnv, startTime, duration);
-      const vowels = ['a', 'ā', 'i', 'ī', 'u', 'ū', 'ē', 'ai','ō', 'au', '_'];
-      const vpIdxs = [7, 6, 1, 0, 9, 10, 2, 3, 8, 5, 7];
-      let vIdx = traj.vowel ? vowels.indexOf(traj.vowel) : 0;
-      if (props.uniformVowel) {
-        vIdx = 0
-      }
-      type Param = 'f1' | 'f2' | 'f3' | 'b1' | 'b2' | 'b3';
-      const params: Param[] = ['f1', 'f2', 'f3', 'b1', 'b2', 'b3'];
-      params.forEach((param, pIdx) => {
-        const idx = vpIdxs[vIdx];
-        const s0 = vowelParams[idx][0][pIdx];
-        const s1 = idx === 1 || idx === 3 ? s0 : vowelParams[idx][1][pIdx];
-        const audioParam = synth.node[param] as AudioParam;
-        audioParam.setValueAtTime(s0, startTime);
-        audioParam.linearRampToValueAtTime(s1, startTime + shwahTime);
-      })
-      if (fromSil) {
-        synth.envGain.gain.setValueAtTime(0, startTime);
-        synth.envGain.gain.linearRampToValueAtTime(1, startTime + 0.01);
-      }
-      if (toSil) {
-        synth.envGain.gain.setValueAtTime(1, endTime - 0.01);
-        synth.envGain.gain.linearRampToValueAtTime(0, endTime);
-      }
-      synth.node.flutterLevel!.setValueAtTime(0.15, startTime);
-    };
     const playKlattTrajs = (synth: KlattSynthType) => {
       const realNow = now();
       synth.intGain.gain.setValueAtTime(0, realNow);
       synth.intGain.gain.linearRampToValueAtTime(1, realNow + lagTime);
-      const trajs = props.piece.allTrajectories(synth.idx);
-      const starts = getStarts(trajs.map(t => t.durTot));
-      const startIdx = starts.findIndex(s => s >= props.curPlayTime);
-      const remainingTrajs = trajs.slice(startIdx);
-      remainingTrajs.forEach((traj, tIdx) => {
-        const i = tIdx + startIdx;
-        if (traj.id !== 12) {
-          const st = realNow + starts[i] - props.curPlayTime;
-          const lastTraj = remainingTrajs[tIdx - 1];
-          const fromSil = tIdx === 0 || !lastTraj || lastTraj.id === 12;
-          const last = tIdx === remainingTrajs.length - 1;
-          const toSil = last || remainingTrajs[tIdx + 1].id === 12;
-          playKlattTraj(traj, st, synth, fromSil, toSil);
-        }
-      })
+      const from = props.curPlayTime;
+      const ratio = 2 ** (props.transposition / 1200);
+      // rows of an edited piece arrive a little after realNow: the node then starts where the playhead is
+      sendKlattRows(synth).then(key => {
+        synth.node.port.postMessage({ type: 'play', key, when: realNow, from, ratio });
+      }).catch(e => console.error('Klatt voice rows', e));
     };
 
     // cancel Trajectories
@@ -1148,16 +1043,10 @@ export default defineComponent({
       }
     }
     const cancelKlattTrajs = (synth: KlattSynthType) => {
-      const n = now()
-      const curGain = synth.node.extGain!.value;
-      synth.node.parameters.forEach(param => {
-        param.cancelScheduledValues(n + 0.01);
-      });
-      synth.node.extGain!.setValueAtTime(curGain, n);
-      synth.node.extGain!.linearRampToValueAtTime(0, n + 0.01);
+      const n = now();
+      synth.node.port.postMessage({ type: 'stop', when: n + 0.01 });
       synth.intGain.gain.cancelScheduledValues(n);
       synth.extGain.gain.cancelScheduledValues(n);
-      synth.envGain.gain.cancelScheduledValues(n);
       const kmCurGain = synth.intGain.gain.value;
       synth.intGain.gain.setValueAtTime(kmCurGain, n);
       synth.intGain.gain.linearRampToValueAtTime(0, n + 0.01);
