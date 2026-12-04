@@ -32,7 +32,8 @@ export default defineConfig(({ command }) => {
     },
     test: {
       // desktop/ tests are plain node:test files run via `pnpm --dir desktop test`
-      exclude: ['**/node_modules/**', '**/dist/**', 'desktop/**'],
+      // e2e/ holds Playwright tests, run via `pnpm test:e2e`
+      exclude: ['**/node_modules/**', '**/dist/**', 'desktop/**', 'e2e/**'],
       alias: {
         // server/ code resolves this from server/node_modules when that's
         // installed locally, but CI installs only the root workspace. Pin

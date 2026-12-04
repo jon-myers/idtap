@@ -14,7 +14,8 @@
     "staging:up": "bash scripts/staging/staging.sh up",
     "staging:down": "bash scripts/staging/staging.sh down",
     "staging:status": "bash scripts/staging/staging.sh status",
-    "test": "vitest"
+    "test": "vitest",
+    "test:e2e": "vite build && playwright test"
   },
   "pnpm": {
     "overrides": {
@@ -102,6 +103,7 @@
     "esbuild": "^0.25.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/audioworklet": "^0.0.54",
     "@types/compression": "^1.8.1",
     "@types/d3": "^7.4.3",

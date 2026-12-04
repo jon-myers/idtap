@@ -63,6 +63,13 @@ and runs the current checkout against it at http://127.0.0.1:4000/, isolated fro
 production. `pnpm staging:down` wipes it. See
 [scripts/staging/README.md](scripts/staging/README.md).
 
+## Editor end-to-end tests
+
+`pnpm test:e2e` builds the app and plays a stubbed piece in the real editor in headless chromium
+(Playwright), checking that the vocal synth sings the track at the playhead: play, pause, seek, loop,
+transposition, edits. No backend and no network are involved, and it never opens a window or makes a
+sound. See [e2e/README.md](e2e/README.md).
+
 ## Python API
 
 The `python/api` package provides data classes and a small client for
