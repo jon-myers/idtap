@@ -205,14 +205,18 @@ test('edit a trajectory, then play: the edited pitch is sung', async ({ editor }
   });
   const after = await editor.spec();
   const { start, dur } = cap.result, k = Math.round((start + dur / 2) * 100);
-  const rows = cap.log.filter(m => m.type === 'rows');
+  const rows = cap.log.filter(m => m.type === 'rows-begin'), chunks = cap.log.filter(m => m.type === 'rows-chunk');
   // octave errors are not folded away here: an octave is the edit
   const zAfter = follow(cap.mix, cap, after, { fold: false }), zBefore = follow(cap.mix, cap, before, { fold: false });
   const b = bestLag(cap.mix, cap, after, { fold: false });
   note(`track f0 mid-note ${before.f0[k].toFixed(1)} -> ${after.f0[k].toFixed(1)} Hz; new rows sent ${rows.length}; against the edited track: ${fmt(zAfter)}, offset ${b.lagMs} ms; against the old track: ${fmt(zBefore)}`);
   expect(after.f0[k] / before.f0[k]).toBeCloseTo(0.5, 2);
   expect(rows.length, 'the edited piece is sent to the voice once').toBe(1);
-  expect(cap.log.findIndex(m => m.type === 'rows')).toBeLessThan(cap.log.findIndex(m => m.type === 'play'));
+  // the play is posted at once and names the rows that follow, which arrive whole, a chunk at a time
+  expect(plays(cap)[0].id).toBe(rows[0].id);
+  expect(chunks.every(m => m.id === rows[0].id)).toBe(true);
+  expect(chunks.reduce((a, m) => a + m.rowsLen!, 0)).toBe(70 * rows[0].frames!);
+  expect(chunks.map(m => m.last)).toEqual([...new Array(chunks.length - 1).fill(false), true]);
   expect(zAfter.voiced).toBeGreaterThanOrEqual(30);
   expect(zAfter.frac).toBeGreaterThan(ON_PITCH);
   expect(zBefore.frac).toBeLessThan(0.2);
@@ -308,4 +312,25 @@ test('a piece with no recording: the voice sings the track at the playhead', asy
   });
   expectFollows(cap, spec, { minVoiced: 50 });
   expect(editor.net.calls.some(c => c[0].startsWith('audio/')), 'no recording was asked for').toBe(false);
+});
+
+test('the voice cannot be loaded: the other synths still mount and play, the vocal track is silent', async ({ page, baseURL }) => {
+  await page.route(/idtap_klatt[^/]*\.wasm/, route => route.abort());
+  const editor = await openEditor(page, baseURL!, {
+    voice: false,
+    volumes: { 0: 1, 1: 1, 2: 1 },
+    taps: { vocal: 'synths.synths[0].sonifyNode', sarangi: 'synths.synths[1].sonifyNode', sitar: 'synths.synths[2].sonifyNode' },
+    allowErrors: [/Klatt voice not loaded/, /Failed to load resource/],
+  });
+  expect(editor.errors.some(e => /Klatt voice not loaded/.test(e)), 'the failure is logged').toBe(true);
+  const cap = await editor.capture(async () => {
+    const K = (window as any).__k;
+    await K.playFrom(1.5); await K.until(6.5); await K.pause();
+  });
+  const lv = Object.fromEntries(['vocal', 'sarangi', 'sitar'].map(n => [n, rms(cap[n].x)]));
+  note(`levels: ${Object.entries(lv).map(([n, v]) => `${n} ${v.toExponential(1)}`).join(', ')}`);
+  expect(cap.log.length, 'no voice node, no messages').toBe(0);
+  expect(lv.vocal).toBe(0);
+  expect(lv.sarangi, 'the sarangi sounds').toBeGreaterThan(1e-3);
+  expect(lv.sitar, 'the sitar sounds').toBeGreaterThan(1e-3);
 });

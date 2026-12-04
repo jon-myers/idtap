@@ -4,7 +4,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { stubBackend, PIECE_ID, type Net, type StubOptions } from './stubs';
 
 export type Sig = { t0: number; x: number[] };
-export type VoiceMsg = { t: number; type: string; when?: number; from?: number; ratio?: number; frames?: number; rowsLen?: number };
+export type VoiceMsg = { t: number; type: string; id?: number; when?: number; from?: number; ratio?: number; frames?: number; last?: boolean; rowsLen?: number };
 export type Capture = {
   sr: number;
   /** [context time, playhead in piece seconds or -1 when not playing], every ~20 ms */
@@ -34,7 +34,7 @@ const INIT = () => {
         K.nodes.push(this);
         const post = this.port.postMessage.bind(this.port);
         (this.port as any).postMessage = (m: any, t: any) => {
-          const { rows, key, ...rest } = m;
+          const { rows, ...rest } = m;
           K.log.push({ t: ctx.currentTime, ...rest, rowsLen: rows ? rows.length : undefined });
           return post(m, t);
         };
@@ -65,10 +65,10 @@ const FIND = () => {
   };
 };
 
-const READY = (needBuffer: boolean) => {
+const READY = ({ needBuffer, needVoice }: { needBuffer: boolean; needVoice: boolean }) => {
   const w = window as any;
   const ap = w.__find?.('EditorAudioPlayer');
-  if (!ap || ap.loading || !ap.$refs.synths || !w.__k.nodes.length) return false;
+  if (!ap || ap.loading || !ap.$refs.synths || (needVoice && !w.__k.nodes.length)) return false;
   if (needBuffer ? !ap.audioBuffer : !ap.noAudio) return false;
   // every track's synth is built (the vocal one loads the wasm first)
   const s = ap.$refs.synths;
@@ -102,7 +102,7 @@ const ATTACH = async ({ volumes, settle }: { volumes: Record<number, number>; se
   Object.entries(volumes).forEach(([i, v]) => K.setVolume(Number(i), v));
   await new Promise(r => setTimeout(r, settle));       // the sliders ramp
   K.tap('mix', ap.$refs.synths.mixNode);
-  K.tap('voice', K.nodes[K.nodes.length - 1]);
+  if (K.nodes.length) K.tap('voice', K.nodes[K.nodes.length - 1]);
   setInterval(() => { if (K.sample) K.play.push([ac.currentTime, ap.playing ? ap.getCurTime() : -1]); }, 20);
   // Waits on the audio clock, so a slow machine stretches a test instead of moving where things happen:
   // until the playhead reaches `t` (piece seconds), or for `s` seconds of context time.
@@ -138,6 +138,8 @@ export type Editor = {
   net: Net;
   /** console errors and page errors seen so far */
   errors: string[];
+  /** errors this editor's test expects */
+  allowed: RegExp[];
   /** the vocal track's f0/gain every 10 ms, from the piece in the page */
   spec(track?: number): Promise<Spec>;
   /** run `fn` in the page while capturing the taps, the playhead and the voice messages */
@@ -151,6 +153,10 @@ export type OpenOptions = StubOptions & {
   settle?: number;
   /** extra taps: name -> expression (in the page, with `ap` and `synths`) giving an AudioNode */
   taps?: Record<string, string>;
+  /** false: the test keeps the voice from loading, so do not wait for its node */
+  voice?: boolean;
+  /** console errors this test expects, on top of ALLOWED_ERRORS */
+  allowErrors?: RegExp[];
 };
 
 /** Console errors that are expected in this setup and harmless, each with its reason. None are needed
@@ -173,7 +179,7 @@ export async function openEditor(page: Page, baseURL: string, opts: OpenOptions 
     await page.evaluate(to => (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$router.push(to),
       `/editor?id=${PIECE_ID}`);
     await page.evaluate(FIND);
-    await page.waitForFunction(READY, opts.withAudio !== false, { timeout: 60_000 });
+    await page.waitForFunction(READY, { needBuffer: opts.withAudio !== false, needVoice: opts.voice !== false }, { timeout: 60_000 });
     await page.evaluate(ATTACH, { volumes: opts.volumes ?? { 0: 1 }, settle: opts.settle ?? 200 });
     for (const [name, expr] of Object.entries(opts.taps ?? {})) {
       await page.evaluate(([name, expr]) => {
@@ -211,7 +217,7 @@ export async function openEditor(page: Page, baseURL: string, opts: OpenOptions 
   };
 
   const editor: Editor = {
-    page, net, errors, capture,
+    page, net, errors, capture, allowed: opts.allowErrors ?? [],
     spec: (track = 0) => page.evaluate(k => (window as any).__k.spec(k), track),
   };
   opened.push(editor);
@@ -226,7 +232,7 @@ const opened: Editor[] = [];
 export function expectClean(ed: Editor) {
   expect(ed.net.external, 'requests to another host').toEqual([]);
   expect(ed.net.unhandled, 'same-origin requests without a stub').toEqual([]);
-  const errors = ed.errors.filter(e => !ALLOWED_ERRORS.some(r => r.test(e)));
+  const errors = ed.errors.filter(e => ![...ALLOWED_ERRORS, ...ed.allowed].some(r => r.test(e)));
   expect(errors, 'console errors / page errors').toEqual([]);
 }
 

@@ -82,6 +82,8 @@ function tierSyllables(piece: Piece, k: number): Map<string, TierSyllable> {
   return out;
 }
 
+const finite = (v: number) => (Number.isFinite(v) ? v : 0);
+
 export function vocalTrackSpec(
   piece: Piece, k: number, opts: { uniformVowel?: boolean; consonants?: boolean } = {},
 ): VocalTrack {
@@ -96,8 +98,10 @@ export function vocalTrackSpec(
   }
   let durTot = piece.durTot ?? 0;
   if (trajs.length && starts.length) {
-    durTot = Math.max(durTot, starts[starts.length - 1] + trajs[trajs.length - 1].durTot);
+    const end = starts[starts.length - 1] + trajs[trajs.length - 1].durTot;
+    if (Number.isFinite(end)) durTot = Math.max(durTot, end);
   }
+  if (!Number.isFinite(durTot)) durTot = 0;
   const hop = 1 / FRAME_RATE;
   const n = Math.max(Math.ceil(durTot * FRAME_RATE) + 1, 2);
   const f0 = new Array<number>(n).fill(0);
@@ -109,6 +113,8 @@ export function vocalTrackSpec(
     const dur = traj.durTot;
     if (traj.id === SILENCE_ID || !(dur > 0)) return;
     const end = start + dur;
+    // a trajectory without a finite place in time cannot be sung
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return;
     const s: TrackSpan = { start, end };
     if (traj.vowel) s.vowel = traj.vowel;
     if (traj.startConsonantIpa) s.onset = traj.startConsonantIpa;
@@ -120,8 +126,9 @@ export function vocalTrackSpec(
     const k1 = Math.min(Math.floor(end / hop + 1e-9), n - 1);
     for (let f = Math.max(k0, 0); f <= k1; f++) {
       const x = Math.min(Math.max((f * hop - start) / dur, 0), 1);
-      f0[f] = traj.compute(x);
-      gain[f] = traj.automation ? traj.automation.valueAtX(x) : 1;
+      // a value that is not finite would be written as null in the JSON: such a frame is silent
+      f0[f] = finite(traj.compute(x));
+      gain[f] = finite(traj.automation ? traj.automation.valueAtX(x) : 1);
     }
   });
   return {

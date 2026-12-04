@@ -1,7 +1,7 @@
 <template>
 </template>
 <script lang='ts'>
-import { defineComponent, PropType, onMounted, ref, watch } from 'vue';
+import { defineComponent, PropType, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import {
   InstrumentTrackType,
 } from '@shared/types';
@@ -12,7 +12,7 @@ import c4URL from '@/audioWorklets/chikaris4.worklet.js?url';
 import ssURL from '@/audioWorklets/sarangi.worklet.js?url';
 import caURL from '@/audioWorklets/captureAudio.worklet.js?url';
 import klattVoiceURL from '@/audioWorklets/klattVoice.worklet.js?url';
-import { klattWasm, rowsFor } from '@/ts/klatt/voice';
+import { klattWasm, releaseRowsWorker, VoiceFeed } from '@/ts/klatt/voice';
 import { vocalTrackSpec } from '@/ts/klatt/vocalTrack';
 import { 
   Piece, 
@@ -466,16 +466,24 @@ export default defineComponent({
     const spawnKlatt = async (
       control: KlattSynthControl
     ): Promise<KlattSynthType> => {
+      // If the voice cannot be loaded the track is left silent (node: null) and the other synths still mount.
+      let kn: KlattNodeType | null = null;
       try {
         const [wasm] = await Promise.all([
           klattWasm(),
           props.ac.audioWorklet.addModule(klattVoiceURL),
         ]);
-        const kn = new AudioWorkletNode(props.ac, 'idtap-klatt-voice', {
+        kn = new AudioWorkletNode(props.ac, 'idtap-klatt-voice', {
           numberOfInputs: 0,
           outputChannelCount: [1],
           processorOptions: { wasm },
         }) as KlattNodeType;
+        kn.onprocessorerror = e => console.error('Klatt voice processor', e);
+      } catch (e) {
+        console.error('Klatt voice not loaded: the vocal track will be silent', e);
+        kn = null;
+      }
+      try {
         const envGain = props.ac.createGain();
         const intGain = props.ac.createGain();
         const extGain = props.ac.createGain();
@@ -494,8 +502,8 @@ export default defineComponent({
         klattLoopGainNode.gain.value = 0;
         klattLoopSourceNode.loop = true;
 
-        kn
-          .connect(envGain)
+        if (kn) kn.connect(envGain);
+        envGain
           .connect(intGain)
           .connect(extGain)
           .connect(sonifyNode)
@@ -514,10 +522,10 @@ export default defineComponent({
           klattLoopSourceNode,
           klattLoopGainNode,
           sonifyNode,
-          rowsKey: undefined,
+          feed: kn ? new VoiceFeed(kn.port) : null,
         };
         // compute the rows now so the first play starts at once
-        sendKlattRows(synth).catch(e => console.error('Klatt voice rows', e));
+        sendKlattRows(synth);
         return synth;
       } catch (e) {
         console.error('Error adding Klatt module');
@@ -526,14 +534,20 @@ export default defineComponent({
     };
     const klattTrack = (synth: KlattSynthType) =>
       vocalTrackSpec(props.piece, synth.idx, { uniformVowel: props.uniformVowel });
-    // hand the node the rows of the piece as it is now (unless it has them); resolves to their key
-    const sendKlattRows = async (synth: KlattSynthType) => {
-      const r = await rowsFor(klattTrack(synth));
-      if (synth.rowsKey !== r.key) {
-        synth.node.port.postMessage({ type: 'rows', key: r.key, rows: r.rows, frames: r.frames, seed: r.seed });
-        synth.rowsKey = r.key;
+    // Has the node take the rows of the piece as it is now (unless it has them) and returns their id. The
+    // track is rebuilt from the piece each time: edits are direct writes all over the editor and nothing
+    // counts them, so comparing the track itself is the only reliable way to tell that it changed.
+    const sendKlattRows = (synth: KlattSynthType) => {
+      if (!synth.feed) return -1;
+      try {
+        const track = klattTrack(synth);
+        const r = synth.feed.rows(JSON.stringify(track), track.seed);
+        r.done.catch(e => console.error('Klatt voice rows', e));
+        return r.id;
+      } catch (e) {
+        console.error('Klatt voice rows', e);
+        return -1;
       }
-      return r.key;
     };
 
     // initialize Capture
@@ -969,12 +983,11 @@ export default defineComponent({
       const realNow = now();
       synth.intGain.gain.setValueAtTime(0, realNow);
       synth.intGain.gain.linearRampToValueAtTime(1, realNow + lagTime);
-      const from = playFrom;
+      // Posted now, before the rows of an edited piece are ready: the node starts where the playhead is by
+      // the time it has the rows named `id`, and a pause in between (`stop`) withdraws the play.
+      const id = sendKlattRows(synth);
       const ratio = 2 ** (props.transposition / 1200);
-      // rows of an edited piece arrive a little after realNow: the node then starts where the playhead is
-      sendKlattRows(synth).then(key => {
-        synth.node.port.postMessage({ type: 'play', key, when: realNow, from, ratio });
-      }).catch(e => console.error('Klatt voice rows', e));
+      synth.node?.port.postMessage({ type: 'play', id, when: realNow, from: playFrom, ratio });
     };
 
     // cancel Trajectories
@@ -1047,7 +1060,7 @@ export default defineComponent({
     }
     const cancelKlattTrajs = (synth: KlattSynthType) => {
       const n = now();
-      synth.node.port.postMessage({ type: 'stop', when: n + 0.01 });
+      synth.node?.port.postMessage({ type: 'stop', when: n + 0.01 });
       synth.intGain.gain.cancelScheduledValues(n);
       synth.extGain.gain.cancelScheduledValues(n);
       const kmCurGain = synth.intGain.gain.value;
@@ -1225,7 +1238,7 @@ export default defineComponent({
       const ratio = 2 ** (cents / 1200);
       props.instTracks.forEach((track, idx) => {
         if ([Instrument.Vocal_M, Instrument.Vocal_F].includes(track.inst) && synths[idx]) {
-          (synths[idx] as KlattSynthType).node.port.postMessage({ type: 'rate', ratio });
+          (synths[idx] as KlattSynthType).node?.port.postMessage({ type: 'rate', ratio });
         }
       });
     });
@@ -1285,6 +1298,11 @@ export default defineComponent({
         console.error('Error mounting synths');
         throw e;
       } 
+    });
+    // The rows of a long piece are large: stop feeding the nodes and let the worker (and its heap) go.
+    onBeforeUnmount(() => {
+      synths.forEach(s => (s as Partial<KlattSynthType>).feed?.close());
+      releaseRowsWorker();
     });
     return {
       mixNode,

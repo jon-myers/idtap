@@ -57,7 +57,7 @@ the `api` table in `support/stubs.ts`.
 `support/harness.ts` runs in the page:
 
 - It wraps `AudioWorkletNode` before the app loads, so the `idtap-klatt-voice` node and every message
-  posted to it (`rows`, `play`, `stop`, `rate`) are logged with the audio-context time.
+  posted to it (`rows-begin`, `rows-chunk`, `play`, `stop`, `rate`) are logged with the audio-context time.
 - It finds the `EditorAudioPlayer` and `EditorComponent` instances in the Vue tree and drives them with
   the methods the UI calls: `updateCurrentTime` (seek), `togglePlay`, `loop`/`loopStart`/`loopEnd`,
   `transposition`, `handleUpdateGainNode` (the Volume sliders, which all start at 0).

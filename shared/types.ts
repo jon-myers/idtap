@@ -1105,7 +1105,7 @@ type SarangiSynthType = {
 }
 
 type KlattSynthType = {
-  node: KlattNodeType,
+  node: KlattNodeType | null,   // null: the voice could not be loaded, the track is silent
   envGain: GainNode,
   intGain: GainNode,
   extGain: GainNode,
@@ -1114,7 +1114,8 @@ type KlattSynthType = {
   klattLoopSourceNode: LoopSourceNode,
   klattLoopGainNode: GainNode,
   sonifyNode: GainNode,
-  rowsKey: string | undefined,   // the track whose rows the node holds
+  // feeds the node its track's rows (src/ts/klatt/voice.ts VoiceFeed)
+  feed: { rows(json: string, seed: number): { id: number, done: Promise<void> }, close(): void } | null,
 }
 
 type BurstOption = {
