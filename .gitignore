@@ -57,3 +57,8 @@ server/build/
 *.archive.gz.part
 .idtap-staging/
 dry-run-data/
+
+# Playwright (e2e/)
+/test-results/
+/playwright-report/
+/blob-report/

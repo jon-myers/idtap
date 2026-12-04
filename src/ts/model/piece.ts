@@ -1744,6 +1744,18 @@ class Piece {
   }
 
   /**
+   * One track as the tier's span rule reads it (shared/syllables `spans`): per phrase, its row-0 trajectories
+   * and its syllables; a frozen phrase is one silence, so no syllable spans into it. For the vocal voice
+   * (src/ts/klatt/vocalTrack.ts), like the Python client's `_tier_view`.
+   */
+  syllableTrackView(k: number): { trajectoryGrid: Trajectory[][]; syllables: Syllable[] }[] {
+    const lists = this.syllablesByPhrase()[k] || [];
+    return this.phraseGrid[k].map((ph, pi) => this.isFrozen(ph)
+      ? { trajectoryGrid: [this.tierTrajs([ph])], syllables: [] }
+      : { trajectoryGrid: [ph.trajectoryGrid[0] || []], syllables: lists[pi] || [] });
+  }
+
+  /**
    * Move the syllable anchored on `fromUid` to `toUid`, for an edit that hands
    * a trajectory's start (and its start consonant) to a new trajectory in front
    * of it (TranscriptionLayer insertFixedTrajLeft). The syllable keeps all its

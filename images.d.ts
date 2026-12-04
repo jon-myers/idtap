@@ -13,6 +13,11 @@ declare module '*.js?url' {
   export default value;
 }
 
+declare module '*.wasm?url' {
+  const value: string;
+  export default value;
+}
+
 declare module '*?raw' {
   const content: string;
   export default content;
